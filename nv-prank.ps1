@@ -4,47 +4,57 @@
     NV - Harmless "rickroll-style" prank, built as a SECURITY AWARENESS demo.
 
 .DESCRIPTION
-    Clears the screen, paints a green braille "hacker screen" (loaded from a .txt
-    next to this script), optionally plays a track, waits for Esc, then drops a
-    "this was a drill" reveal pointing at the gaps it demonstrates (README.md).
+    Pulls the braille "hacker screen" from the repo's media/ folder over the web at
+    runtime (a remote-staging pattern: tiny script, remote payload), paints it cyan,
+    optionally plays a track, waits for Esc, then drops a "this was a drill" reveal
+    pointing at the gaps it demonstrates (README.md).
 
-    100% harmless: it only prints text, plays audio, and shows a message. No
-    persistence, no data access, no AV/EDR evasion. With -SoundUrl empty it makes
-    no network calls and loads no assemblies at all.
-
-.PARAMETER ArtFile
-    The art to paint. Defaults to char_star.txt beside this script.
+    Harmless: it only fetches text, prints it, plays audio, and shows a message.
 
 .PARAMETER SoundUrl
-    MP3 URL (GitHub raw or a Release asset). Empty = silent.
+    MP3 URL. Empty = silent.
 
 .PARAMETER HoldSeconds
     0 = hold until Esc. >0 = auto-advance to the reveal after N seconds (Esc still works).
 
 .NOTES
-    AUTHORIZED USE ONLY - run only against people/machines in scope for your
-    security-awareness testing (your team, with manager sign-off).
+    AUTHORIZED USE ONLY - in scope for your security-awareness testing only.
     Press ESC at any time.
 
-.EXAMPLE
-    .\nv-prank.ps1
-    .\nv-prank.ps1 -ArtFile .\char_.txt
-    .\nv-prank.ps1 -SoundUrl 'https://raw.githubusercontent.com/NVainer/NV/main/media/track.mp3'
+    The art is fetched from raw.githubusercontent.com, which serves anonymously ONLY
+    for PUBLIC repos. While NVainer/NV is private, the fetch fails and the script
+    falls back to the local media\ copy.
 #>
 [CmdletBinding()]
 param(
-    [string]$ArtFile     = (Join-Path $PSScriptRoot 'char_star.txt'),
-    [string]$SoundUrl    = '',
-    [int]$HoldSeconds    = 0
+    [string]$SoundUrl = '',
+    [int]$HoldSeconds = 0
 )
 
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-function Show-Art {
-    param([string]$Path)
-    if (-not (Test-Path $Path)) { Write-Warning "Art file not found: $Path"; return }
-    Clear-Host
-    Write-Host (Get-Content -Raw -Encoding UTF8 $Path) -ForegroundColor Cyan
+# --- art source -------------------------------------------------------------
+$ArtName  = 'char_.txt'                                                         # or 'char_star.txt'
+$ArtUrl   = "https://raw.githubusercontent.com/NVainer/NV/main/media/$ArtName"  # RAW url (not the github.com/tree page)
+$ArtLocal = Join-Path $PSScriptRoot "media\$ArtName"                            # fallback if the fetch fails
+
+function Get-Art {
+    param([string]$Url, [string]$LocalPath)
+    # 1) pull it from GitHub (remote staging)
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $bytes = (New-Object System.Net.WebClient).DownloadData($Url)
+        return ([Text.Encoding]::UTF8.GetString($bytes)).TrimStart([char]0xFEFF)
+    }
+    catch {
+        Write-Warning "Remote fetch failed ($($_.Exception.Message)). Trying local media\ ..."
+    }
+    # 2) fall back to the local copy in media\
+    if (Test-Path $LocalPath) {
+        return (Get-Content -Raw -Encoding UTF8 $LocalPath).TrimStart([char]0xFEFF)
+    }
+    Write-Warning "No art available (remote failed and '$LocalPath' not found)."
+    return $null
 }
 
 function Start-Sound {
@@ -76,8 +86,8 @@ function Show-Reveal {
     Write-Host ""
     Write-Host "   You just ran an untrusted PowerShell script. It:" -ForegroundColor Yellow
     Write-Host "     - executed with YOUR account's privileges"        -ForegroundColor Yellow
+    Write-Host "     - pulled its payload from a remote server"         -ForegroundColor Yellow
     Write-Host "     - ran straight past the default Execution Policy"  -ForegroundColor Yellow
-    Write-Host "     - could have done anything you can"                -ForegroundColor Yellow
     Write-Host ""
     Write-Host "   This time it was a harmless prank. A real" -ForegroundColor Gray
     Write-Host "   attacker's payload would not be." -ForegroundColor Gray
@@ -89,7 +99,8 @@ function Show-Reveal {
 # --- main -------------------------------------------------------------------
 $player = $null
 try {
-    Show-Art   -Path $ArtFile
+    $art = Get-Art -Url $ArtUrl -LocalPath $ArtLocal
+    if ($art) { Clear-Host; Write-Host $art -ForegroundColor Cyan }
     $player = Start-Sound -Url $SoundUrl
     Wait-ForExit -Seconds $HoldSeconds
 }

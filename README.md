@@ -1,117 +1,112 @@
 # NV — Security Awareness Prank (authorized use only)
 
-A deliberately harmless "rickroll-style" PowerShell prank, built to show colleagues
+A deliberately harmless "rickroll-style" **terminal** prank, built to show colleagues
 how easily an untrusted script runs — and then to **close the gaps** it exposes.
 
-> ⚠️ **Authorized use only.** Run this against your own machines and against people
-> who are in scope for security-awareness testing (your team, with manager / IT
-> sign-off). It is harmless, but consent and scope still matter.
+> ⚠️ **Authorized use only.** Run only against people/machines in scope for your
+> security-awareness testing (your team, with manager / IT sign-off).
 
 ## What it does
 
-1. (If needed) relaunches itself in an STA PowerShell window.
-2. **Streams a video+sound straight from a GitHub URL** — the script hands the URL
-   to the Windows media engine and never writes the payload to disk itself.
-3. Plays it **fullscreen with sound** (press **Esc** to bail at any time).
-4. Shows a "gotcha — this was a drill" message box pointing here.
+1. Sets the console to UTF-8.
+2. **Pulls a green braille "hacker screen" from the repo's `media/` folder over the
+   web** (a remote-staging pattern) — falls back to the local `media\` copy if the
+   fetch fails.
+3. Paints it **cyan**; optionally plays a track (`-SoundUrl`).
+4. Waits — **Esc** to bail (or auto-advance with `-HoldSeconds N`).
+5. Flips to a red **SECURITY AWARENESS DRILL** reveal.
 
-No persistence. No data access. No AV/EDR evasion. It only plays media and shows a
-message.
+Harmless: it only fetches text, prints it, plays audio, and shows a message. No
+persistence, no data access, no AV/EDR evasion.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `nv-prank.ps1` | The prank / demo payload. Streams media from `-MediaUrl`. |
-| `media/` | Drop your clip here (e.g. `prank.mp4`) and push it to GitHub. |
+| `nv-prank.ps1` | The prank. Pulls art from `media/`, paints cyan, then the reveal. |
+| `media/char_.txt` | Screen: face + `bl4ck_russ1an` — **default**. |
+| `media/char_star.txt` | Screen: face + `bl4ck✡russ1an`. |
 
-## Setup
+## Run
 
 ```powershell
 cd C:\Git_Project\NV
+.\nv-prank.ps1
 
-# 1. Put a short, harmless clip in media\ (MP4 = H.264 video + AAC audio recommended)
-#    e.g. media\prank.mp4
+# the way a "victim" runs it (also demonstrates the execution-policy bypass):
+powershell -ExecutionPolicy Bypass -File .\nv-prank.ps1
 
-# 2. Publish it so it is reachable by URL
-git add media/prank.mp4
-git commit -m "Add prank media"
-git push
-
-# 3. Run it the way a "victim" would
-powershell.exe -ExecutionPolicy Bypass -File .\nv-prank.ps1
-#    (or point at any URL:)
-.\nv-prank.ps1 -MediaUrl https://raw.githubusercontent.com/NVainer/NV/main/media/prank.mp4
+# with sound:
+.\nv-prank.ps1 -SoundUrl 'https://example.com/track.mp3'
 ```
 
-The default URL is `https://raw.githubusercontent.com/NVainer/NV/main/media/prank.mp4`.
-If your file lives elsewhere, pass `-MediaUrl`.
+Switch screen by editing `$ArtName` in `nv-prank.ps1` (`char_.txt` ↔ `char_star.txt`).
 
-## Hosting notes (important)
+## Hosting note
 
-- **The repo must be PUBLIC.** `raw.githubusercontent.com` serves anonymously only
-  for public repos. For a private repo, anonymous streaming fails.
-- **raw vs. Releases.** `raw.githubusercontent.com` is fine for short clips. If
-  playback stutters or won't start, upload the clip as a **Release asset** instead —
-  those are served from a CDN with proper `Content-Type` and byte-range support,
-  which the media engine prefers:
-  `https://github.com/NVainer/NV/releases/download/<tag>/prank.mp4`
-- **Size.** Keep the clip small (a few seconds / a few MB). GitHub's per-file limit
-  is 100 MB, and raw has rate limits + ~5 min caching.
+The art is fetched from
+`https://raw.githubusercontent.com/NVainer/NV/main/media/<file>`, which serves
+anonymously **only for PUBLIC repos**. While the repo is private the remote fetch
+fails and the script uses the local `media\` copy. To use the remote pull, make the
+repo public (or switch the fetch to a GitHub token header).
+
+## How the art was made (build-time only — not needed to run)
+
+The `.txt` screens are prebuilt. To regenerate, on a machine with
+[`chafa`](https://hpjansson.org/chafa/) (`scoop install chafa`):
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+
+# 1) face image -> braille
+chafa --format symbols --symbols braille --colors none --size 65x65 .\john_weak1.png > face.txt
+
+# 2) handle text (any Unicode glyph) -> image (System.Drawing) -> braille
+Add-Type -AssemblyName System.Drawing
+$text = 'bl4ck_russ1an'
+$font = New-Object System.Drawing.Font('Segoe UI Symbol', 64, [System.Drawing.FontStyle]::Bold)
+$probe = [System.Drawing.Graphics]::FromImage((New-Object System.Drawing.Bitmap 1,1))
+$sz = $probe.MeasureString($text, $font)
+$bmp = New-Object System.Drawing.Bitmap ([int]$sz.Width + 20), ([int]$sz.Height + 20)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.Clear([System.Drawing.Color]::Black)
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
+$g.DrawString($text, $font, [System.Drawing.Brushes]::White, 10, 10)
+$g.Dispose(); $bmp.Save("$env:TEMP\handle.png"); $bmp.Dispose()
+chafa --format symbols --symbols braille --colors none --size 110x14 "$env:TEMP\handle.png" > handle.png.txt
+```
+
+Then paste face + handle into one `.txt`, fix padding, save **UTF-8**. (Color isn't
+stored — the prank applies cyan at print time via `Write-Host -ForegroundColor`.)
 
 ## The gaps this demonstrates → and how to fix them
 
-1. **Users run untrusted scripts** — double-clicking a `.ps1`, or pasting an
+1. **Users run untrusted scripts** — double-clicking a `.ps1`, pasting an
    `iex (irm http://…)` one-liner.
    - *Fix:* awareness training (this drill); remove local-admin rights.
-
 2. **Execution Policy is not a security boundary** — `-ExecutionPolicy Bypass`
-   walks right past it (this script does exactly that).
-   - *Fix:* treat it as a guardrail, not a control. Use **AllSigned** + code signing,
-     **Constrained Language Mode**, and **AppLocker / WDAC** for real enforcement.
+   walks right past it.
+   - *Fix:* **AllSigned** + code signing, **Constrained Language Mode**,
+     **AppLocker / WDAC**.
+3. **Remote staging** — the script is tiny and innocent-looking, then pulls its real
+   payload from the internet at runtime.
+   - *Fix:* **network egress monitoring / proxy allow-listing**, **AMSI**, Defender
+     **ASR** ("block obfuscated scripts"), alert on PowerShell making web requests.
+4. **No code signing required** — anonymous scripts run freely.
+   - *Fix:* require Authenticode signatures (`Set-ExecutionPolicy AllSigned`), **WDAC**.
+5. **Runs with full user privileges** — a real payload could do anything you can.
+   - *Fix:* least privilege / no local admin, **EDR**, Defender **ASR** rules.
 
-3. **Remote staging / fileless** — the script is tiny and innocent-looking, then
-   pulls its real payload from the internet at runtime and never lands it on disk.
-   - *Fix:* **network egress monitoring / proxy allow-listing**; **AMSI** (scans the
-     content in memory); Defender **ASR** "Block execution of potentially obfuscated
-     scripts"; alert on PowerShell making outbound web requests.
+## Dependencies — all built into Windows
 
-4. **No code signing is required** — anonymous scripts run freely.
-   - *Fix:* require Authenticode signatures (`Set-ExecutionPolicy AllSigned`) and
-     **WDAC** script enforcement.
-
-5. **It runs with your full privileges** — a real payload could do anything you can.
-   - *Fix:* least privilege / no local admin, **EDR**, and Defender **ASR** rules
-     (e.g. "Block process creations originating from PSExec and WMI").
-
-## Dependencies
-
-Everything below ships with Windows — **no third-party packages or modules needed.**
-
-- Windows 10 / 11 (or Server 2016+)
-- Windows PowerShell 5.1 (preinstalled; STA console). PowerShell 7 also works — the
-  script self-relaunches into an STA thread.
-- WPF assemblies `PresentationCore`, `PresentationFramework`, `WindowsBase` (.NET
-  Framework desktop runtime — preinstalled).
-- Media codecs: WPF `MediaElement` uses Windows Media Player / Media Foundation,
-  present by default on standard Win 10/11. On **N / KN** editions or **Server Core**
-  you need the **Media Feature Pack** for MP4 (H.264 / AAC).
-- **Network access** to the media URL, and a **publicly readable** host (public repo
-  / Release asset).
-- A media file: a short **MP4 (H.264 + AAC)** is ideal; `.wav` / `.mp3` also play
-  (audio-only, black screen).
-
-**Optional, only to demo the FIXES**
-- A code-signing cert (self-signed `New-SelfSignedCertificate` is fine) to show
-  `AllSigned` + `Set-AuthenticodeSignature`.
-- AppLocker (Windows Enterprise) or WDAC for script control.
-- Microsoft Defender ASR rules / EDR for the detection side.
-- Sysmon + PowerShell Script Block Logging to show the telemetry.
+- Windows PowerShell 5.1 (or PowerShell 7)
+- conhost / Windows Terminal
+- .NET `System.Console` + PowerShell cmdlets
+- A console font with braille glyphs — Cascadia (Windows Terminal default) has them;
+  Consolas relies on **Segoe UI Symbol** fallback, which is present on all Windows
+- Network — only for the remote art pull and `-SoundUrl`
+- **Sound only:** WPF `PresentationCore` (`MediaPlayer`) + Windows media codecs
 
 ## Cleanup
 
-The script writes nothing to disk while running. To remove the demo entirely:
-
-```powershell
-Remove-Item .\nv-prank.ps1 -ErrorAction SilentlyContinue
-```
+The prank writes nothing to disk. To remove it: `Remove-Item .\nv-prank.ps1`.
